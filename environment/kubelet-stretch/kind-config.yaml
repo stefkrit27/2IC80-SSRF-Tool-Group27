@@ -1,0 +1,41 @@
+# =============================================================================
+#  TARGET 3 (STRETCH) - deliberately exposed Kubelet (port 10250)
+#
+#  A real kubelet needs a Kubernetes node, so this uses `kind` (Kubernetes
+#  IN Docker) instead of docker-compose. Do this ONLY after TARGET 1 (Redis)
+#  and TARGET 2 (Docker) work - it is the hard one.
+#
+#  Prerequisites in the VM:  docker, kind, kubectl
+#      https://kind.sigs.k8s.io/docs/user/quick-start/
+#
+#  Bring it up:   kind create cluster --config kind-config.yaml
+#  Tear it down:  kind delete cluster
+#
+#  The hole: anonymous-auth=true + authorization-mode=AlwaysAllow means the
+#  kubelet answers unauthenticated requests on 10250, including the exec/run
+#  endpoints -> remote command execution inside the pods on the node.
+# =============================================================================
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes:
+  - role: control-plane
+    kubeadmConfigPatches:
+      - |
+        kind: InitConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            anonymous-auth: "true"
+            authorization-mode: "AlwaysAllow"
+      - |
+        kind: JoinConfiguration
+        nodeRegistration:
+          kubeletExtraArgs:
+            anonymous-auth: "true"
+            authorization-mode: "AlwaysAllow"
+    extraPortMappings:
+      - containerPort: 10250
+        hostPort: 10250
+        listenAddress: "0.0.0.0"
+        protocol: TCP
+
+

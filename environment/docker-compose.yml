@@ -1,0 +1,89 @@
+
+
+name: ocs-lab
+
+services:
+
+  # ---------------------------------------------------------------------------
+  # TARGET 1 - Redis with NO authentication (port 6379)
+  #   The hole: default Redis has no password; we also turn protected-mode OFF
+  #   and bind to 0.0.0.0 so it answers ANY client on the network.
+  # ---------------------------------------------------------------------------
+  redis:
+    image: redis:7-alpine
+    container_name: ocs-redis
+    command: ["redis-server", "--protected-mode", "no", "--bind", "0.0.0.0"]
+    networks:
+      frontend:
+        ipv4_address: 172.30.0.10
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # TARGET 2 - Docker daemon exposed on TCP 2375 with NO TLS / NO auth
+  #   The hole: dockerd listening on the network with no credentials. Anyone
+  #   who can reach the port can create containers = full takeover.
+  #   This is ALSO the PIVOT: it is dual-homed (frontend AND internal), so
+  #   once compromised it becomes your bridge onto the internal network.
+  # ---------------------------------------------------------------------------
+  dockerd:
+    image: docker:27-dind
+    container_name: ocs-dockerd
+    privileged: true                       # required for docker-in-docker
+    environment:
+      DOCKER_TLS_CERTDIR: ""               # disable TLS cert generation
+    command: ["dockerd", "--host=tcp://0.0.0.0:2375", "--host=unix:///var/run/docker.sock"]
+    networks:
+      frontend:
+        ipv4_address: 172.30.0.20
+      internal:
+        ipv4_address: 172.31.0.20
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # BACKEND - the lateral-movement OBJECTIVE
+  #   Lives ONLY on the internal network. The attacker CANNOT reach it
+  #   directly. Only a compromised dockerd (the pivot) can. It just serves a
+  #   flag file over HTTP; reading that flag = proof you pivoted.
+  # ---------------------------------------------------------------------------
+  backend:
+    image: python:3.12-alpine
+    container_name: ocs-backend
+    working_dir: /loot
+    command: ["python", "-m", "http.server", "8080"]
+    volumes:
+      - ./backend:/loot:ro
+    networks:
+      internal:
+        ipv4_address: 172.31.0.30
+    restart: unless-stopped
+
+  # ---------------------------------------------------------------------------
+  # ATTACKER - where YOUR Python tool runs
+  #   On the frontend network ONLY, so it can see TARGET 1 and TARGET 2 but
+  #   NOT the backend. Reaching the backend from here is the whole point.
+  # ---------------------------------------------------------------------------
+  attacker:
+    build: ./attacker
+    container_name: ocs-attacker
+    volumes:
+      - ./tool:/tool                       # your Python tool goes in ./tool
+    working_dir: /tool
+    networks:
+      frontend:
+        ipv4_address: 172.30.0.100
+    command: ["sleep", "infinity"]         # stays up so you can exec into it
+    restart: unless-stopped
+
+
+networks:
+  frontend:
+    name: ocs-frontend
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+  internal:
+    name: ocs-internal
+    # internal: true   # optional hardening: also cut the backend off from the internet
+    ipam:
+      config:
+        - subnet: 172.31.0.0/24
