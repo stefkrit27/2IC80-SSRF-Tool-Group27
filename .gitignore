@@ -223,3 +223,9 @@ __marimo__/
 .streamlit/secrets.toml
 .tools/
 
+# Assessment reports
+report.json
+report.md
+assessment_report.*
+*_report.json
+*_report.md
